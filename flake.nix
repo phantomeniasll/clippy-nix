@@ -18,13 +18,16 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           llamaPkgs = llama-nixpkgs.legacyPackages.${system};
+          # Built from the pinned llama package set so routine nixpkgs updates
+          # do not trigger another multi-hour ROCm compile.
+          llama-cpp = llamaPkgs.callPackage ./llama-cpp.nix { };
           clippy = pkgs.callPackage ./package.nix {
             clippySrc = clippy-src;
-            inherit (llamaPkgs) fetchFromGitHub llama-cpp;
+            llamaCpp = llama-cpp;
           };
         in
         {
-          inherit clippy;
+          inherit clippy llama-cpp;
           default = clippy;
         });
     };

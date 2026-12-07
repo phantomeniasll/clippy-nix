@@ -4,18 +4,22 @@ A reproducible Nix package for the
 [phantomeniasll/clippy](https://github.com/phantomeniasll/clippy) downstream
 fork of Felix Rieseberg's local Clippy assistant.
 
-This wrapper builds the Electron app from source and provides the modern
-HIP/ROCm `llama-server` needed by the fork's Gemma 4, Qwen3.6, and Qwen3.8
-multi-token prediction (MTP) support.
+This wrapper builds the Electron app from source and provides the HIP/ROCm
+llama.cpp that runs every Clippy model, including multi-token prediction (MTP)
+and DSpark speculative decoding.
 
-llama.cpp is pinned to build `b10450`, which includes Qwen3.8's hybrid DeltaNet
-architecture, reasoning controls, and embedded MTP support.
+llama.cpp is pinned to build `b13045`, which includes Qwen4, Inkling 2 DSpark
+and external n-gram (`--ple`) shards without local patches. The same build is
+exported as `packages.<system>.llama-cpp`, so a system can put `llama-server`,
+`llama-cli` and the other tools on `PATH` and share models with Clippy. Every
+`llama-*` binary defaults `HSA_OVERRIDE_GFX_VERSION=11.5.1` and
+`GGML_CUDA_ENABLE_UNIFIED_MEMORY=1`; set either variable to override it.
 
 ## What the Package Provides
 
 - Electron from the pinned nixpkgs input rather than a downloaded binary.
-- A ROCm-enabled llama.cpp server exposed to Clippy through
-  `CLIPPY_LLAMA_SERVER`.
+- A ROCm-enabled llama.cpp exposed to Clippy through `CLIPPY_LLAMA_SERVER`
+  (and available on its own as `llama-cpp`).
 - The runtime libraries needed by Electron on NixOS.
 - XWayland launch flags so KWin can honor Clippy's helper-window,
   skip-taskbar, and always-on-top hints. Native Wayland intentionally does not
@@ -33,8 +37,9 @@ With Nix flakes enabled:
 nix run github:phantomeniasll/clippy-nix
 ```
 
-The first model download is managed by Clippy and is stored in the user's
-application data directory, not in the Nix store.
+Models are downloaded by Clippy into the standard Hugging Face cache
+(`~/.cache/huggingface/hub`), not the Nix store, so `llama-server -hf` reuses
+them.
 
 ## Add It to a Flake
 
