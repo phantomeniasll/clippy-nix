@@ -4,6 +4,7 @@
   buildNpmPackage,
   runCommand,
   fetchFromGitHub,
+  fetchurl,
   electron,
   llama-cpp,
   makeWrapper,
@@ -46,25 +47,44 @@
 }:
 
 let
-  # Qwen3.8 landed after the llama.cpp revision in the pinned nixpkgs. Pin a
-  # known post-release build so its hybrid DeltaNet graph, reasoning template,
-  # and embedded MTP path stay in sync.
+  # Pin inference independently of nixpkgs so Clippy can run newer GGUFs.
   llamaCppRocm = (llama-cpp.override {
     rocmSupport = true;
     # ROCm 7.2's rocBLAS closure does not ship native gfx1152 kernels yet.
     # Radeon 860M is RDNA 3.5-compatible with gfx1151, so compile that target
     # and select it through HSA_OVERRIDE_GFX_VERSION at runtime.
     rocmGpuTargets = [ "gfx1151" ];
-  }).overrideAttrs {
-    version = "10450";
+  }).overrideAttrs (final: old: {
+    version = "12651";
     src = fetchFromGitHub {
       owner = "ggml-org";
       repo = "llama.cpp";
-      tag = "b10450";
-      hash = "sha256-E7b9asZsVnPydxHsHliMK9qSxZ2KZG7kff445MCD3ZQ=";
+      tag = "b${final.version}";
+      hash = "sha256-GNdA6CFxrkFNSocjHhZT2ML53WkdvTSQBMieitPR1ts=";
     };
-    npmDepsHash = "sha256-2Q7XhaLAArmviOLdQsNbYTfdyDE5pW9lR26cRHEVl9k=";
-  };
+    # Inkling's DSpark drafter needs the model-specific support from PR #32218.
+    patches = (old.patches or [ ]) ++ [
+      (fetchurl {
+        name = "llama-cpp-inkling-dspark.patch";
+        url = "https://github.com/ggml-org/llama.cpp/compare/8d60873dfb8619f2b5ed31adfbab07cccb40db5c...e4b1cb5318f1ac55d148be228c6347c6a94cc4c6.diff";
+        hash = "sha256-yKOlWsIOGUtoGkdOnqOTyCsiAFRioBgp8pjSjS0xCy4=";
+      })
+    ];
+    # Clippy only uses the HTTP API. This release no longer ships tools/ui.
+    nativeBuildInputs = lib.filter (
+      input: !(lib.elem (lib.getName input) [ "nodejs" "npm-config-hook" ])
+    ) old.nativeBuildInputs;
+    npmDeps = null;
+    preConfigure = "";
+    cmakeFlags = lib.filter (
+      flag: !(lib.hasPrefix "-DLLAMA_BUILD_NUMBER:" flag || lib.hasPrefix "-DLLAMA_BUILD_COMMIT:" flag)
+    ) old.cmakeFlags ++ [
+      (lib.cmakeBool "LLAMA_BUILD_UI" false)
+      (lib.cmakeBool "LLAMA_USE_PREBUILT_UI" false)
+      (lib.cmakeFeature "LLAMA_BUILD_NUMBER" final.version)
+      (lib.cmakeFeature "LLAMA_BUILD_COMMIT" "f5e6915")
+    ];
+  });
   electronDist = runCommand "electron-${electron.version}-linux-x64-archive" {
     nativeBuildInputs = [ zip ];
   } ''
