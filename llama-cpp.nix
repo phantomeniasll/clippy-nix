@@ -16,7 +16,7 @@
   rocmGpuTargets = [ "gfx1151" ];
 }).overrideAttrs (final: old: {
   # b13045 includes Qwen4 (#33626), external PLE shards (#31185) and
-  # Inkling 2 DSpark (#32218), so no local patches are needed.
+  # Inkling 2 DSpark (#32218).
   version = "13045";
   src = fetchFromGitHub {
     owner = "ggml-org";
@@ -24,6 +24,11 @@
     tag = "b${final.version}";
     hash = "sha256-Fj6T5YKJJeyg0fmXnmOSZSqSbtHjuP4rfuPprV+15W8=";
   };
+  # With GGML_CUDA_ENABLE_UNIFIED_MEMORY (set below for the 860M), HIP graphs
+  # replay stale per-token data from the managed compute buffer: Qwen4 repeats
+  # the previous token and MTP aborts on garbage token ids. Disable graphs in
+  # that mode (GGML_HIP_UMA_GRAPHS=1 re-enables them); they gave no speedup.
+  patches = (old.patches or [ ]) ++ [ ./patches/hip-uma-disable-graphs.patch ];
   # Only the HTTP API and CLI tools are used. This release no longer ships
   # tools/ui sources for the embedded web app.
   nativeBuildInputs = lib.filter (

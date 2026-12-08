@@ -15,6 +15,12 @@ exported as `packages.<system>.llama-cpp`, so a system can put `llama-server`,
 `llama-*` binary defaults `HSA_OVERRIDE_GFX_VERSION=11.5.1` and
 `GGML_CUDA_ENABLE_UNIFIED_MEMORY=1`; set either variable to override it.
 
+`patches/hip-uma-disable-graphs.patch` turns off llama.cpp's HIP graphs while
+unified memory is on: in that mode they replay stale data from the managed
+compute buffer (Qwen4 repeats the previous token, MTP aborts on garbage token
+ids), and they gave no speedup. `GGML_HIP_UMA_GRAPHS=1` re-enables them. The
+same change is on `phantomeniasll/llama.cpp`, branch `hip-uma-disable-graphs`.
+
 ## What the Package Provides
 
 - Electron from the pinned nixpkgs input rather than a downloaded binary.
