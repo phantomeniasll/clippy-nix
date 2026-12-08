@@ -1,0 +1,28 @@
+diff -ruN a/ggml/src/ggml-cuda/graph.cuh b/ggml/src/ggml-cuda/graph.cuh
+--- a/ggml/src/ggml-cuda/graph.cuh
++++ b/ggml/src/ggml-cuda/graph.cuh
+@@ -64,7 +64,23 @@
+ 
+     bool is_enabled() const {
+         static const bool disable_cuda_graphs_due_to_env = (getenv("GGML_CUDA_DISABLE_GRAPHS") != nullptr);
+-        return !(disable_due_to_gpu_arch || disable_cuda_graphs_due_to_env || ggml_cuda_pool_debug_enabled());
++#if defined(GGML_USE_HIP)
++        // With GGML_CUDA_ENABLE_UNIFIED_MEMORY the compute buffer is hipMallocManaged memory, and HIP
++        // graphs captured over it work on stale per-token data: qwen4exp repeats the previous token
++        // after the first one, and draft-mtp aborts on garbage token ids. Keeping only the compute
++        // buffer in hipMalloc memory, or disabling graphs, gives correct output. Seen on gfx1152
++        // (Radeon 860M, ROCm 7.2), where graphs gave no decode speedup in this mode.
++        // GGML_HIP_UMA_GRAPHS=1 keeps graphs enabled.
++        static const bool disable_due_to_hip_uma = [] {
++            const char * uma    = getenv("GGML_CUDA_ENABLE_UNIFIED_MEMORY");
++            const char * graphs = getenv("GGML_HIP_UMA_GRAPHS");
++            return uma != nullptr && atoi(uma) != 0 && !(graphs != nullptr && atoi(graphs) != 0);
++        }();
++#else
++        static const bool disable_due_to_hip_uma = false;
++#endif // defined(GGML_USE_HIP)
++        return !(disable_due_to_gpu_arch || disable_cuda_graphs_due_to_env || disable_due_to_hip_uma ||
++                 ggml_cuda_pool_debug_enabled());
+     }
+ #endif
+ };
