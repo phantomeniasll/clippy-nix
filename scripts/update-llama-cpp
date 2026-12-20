@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Pin llama-cpp.nix to a llama.cpp build tag: version, source hash and the
+# short commit passed as LLAMA_BUILD_COMMIT. Also checks that the local patch
+# still applies to the new source.
+#
+#   scripts/update-llama-cpp          # newest b<N> release
+#   scripts/update-llama-cpp b13045   # a specific build (b prefix optional)
+set -euo pipefail
+
+# Run with the tools this script needs, whatever is on the caller's PATH.
+if [[ -z ${CLIPPY_NIX_UPDATE_SHELL:-} ]]; then
+  CLIPPY_NIX_UPDATE_SHELL=1 exec nix shell nixpkgs#jq nixpkgs#gnupatch \
+    nixpkgs#diffutils nixpkgs#curl --command bash "${BASH_SOURCE[0]}" "$@"
+fi
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+nix_file=llama-cpp.nix
+patch_file=patches/hip-uma-disable-graphs.patch
+repo=ggml-org/llama.cpp
+
+die() { printf 'update-llama-cpp: %s\n' "$*" >&2; exit 1; }
+warn() { printf 'update-llama-cpp: warning: %s\n' "$*" >&2; }
+
+# Newest build tag. Upstream marks b<N> builds as pre-releases and gives the
+# semver v* releases the "latest" flag, so /releases/latest is not usable.
+latest_build() {
+  local url="repos/$repo/releases?per_page=50" json
+  if command -v gh >/dev/null && json=$(gh api "$url" 2>/dev/null); then :
+  else
+    json=$(curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' \
+      "https://api.github.com/$url")
+  fi
+  jq -r '[.[] | select(.draft | not) | .tag_name | select(test("^b[0-9]+$"))] | first // empty' <<<"$json"
+}
+
+if [[ $# -gt 1 ]]; then
+  die "usage: $0 [BUILD]"
+elif [[ $# -eq 1 ]]; then
+  build=${1#b}
+else
+  build=$(latest_build)
+  [[ -n $build ]] || die "no b<N> release found for $repo"
+  build=${build#b}
+fi
+[[ $build =~ ^[0-9]+$ ]] || die "build must look like b1234 or 1234, got: $build"
+tag="b$build"
+
+# Exactly one match for every pattern we rewrite, or stop before editing.
+version_re='^( *version = ")[0-9]+(";)'
+hash_re='^( *hash = ")sha256-[A-Za-z0-9+/=]+(";)'
+commit_re='(lib\.cmakeFeature "LLAMA_BUILD_COMMIT" ")[0-9a-f]+("\))'
+for re in "$version_re" "$hash_re" "$commit_re"; do
+  count=$(grep -cE "$re" "$nix_file" || true)
+  [[ $count -eq 1 ]] || die "expected one match for /$re/ in $nix_file, found $count"
+done
+
+current=$(sed -nE 's/^ *version = "([0-9]+)";/\1/p' "$nix_file")
+printf 'llama.cpp: %s -> %s\n' "b$current" "$tag"
+
+# fetchFromGitHub { tag = ...; } unpacks the same GitHub tarball as the
+# github: flake fetcher, so the NAR hash matches. locked.rev is the commit the
+# tag points at.
+printf 'Prefetching github:%s/%s ...\n' "$repo" "$tag"
+prefetch=$(nix flake prefetch --json "github:$repo/$tag")
+hash=$(jq -r '.hash' <<<"$prefetch")
+rev=$(jq -r '.locked.rev' <<<"$prefetch")
+store_path=$(jq -r '.storePath' <<<"$prefetch")
+[[ $hash =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]] || die "unexpected hash: $hash"
+[[ $rev =~ ^[0-9a-f]{40}$ ]] || die "unexpected commit: $rev"
+short=${rev:0:7}
+
+backup=$(mktemp)
+trap 'rm -f "$backup"' EXIT
+cp -- "$nix_file" "$backup"
+sed -i -E \
+  -e "s|$version_re|\\1$build\\2|" \
+  -e "s|$hash_re|\\1$hash\\2|" \
+  -e "s|$commit_re|\\1$short\\2|" \
+  "$nix_file"
+
+printf '\nversion %s, hash %s, commit %s (%s)\n\n' "$build" "$hash" "$short" "$rev"
+diff -u --label "a/$nix_file" --label "b/$nix_file" "$backup" "$nix_file" \
+  || true
+
+# Same strip level as the stdenv patch phase.
+printf '\nChecking %s against %s ...\n' "$patch_file" "$tag"
+if out=$(patch --dry-run --batch --forward -p1 -d "$store_path" -i "$PWD/$patch_file" 2>&1); then
+  printf '%s\n' "$out"
+  if grep -qiE 'offset|fuzz' <<<"$out"; then
+    warn "$patch_file applies with offset/fuzz; consider refreshing it"
+  fi
+else
+  printf '%s\n' "$out" >&2
+  warn "$patch_file does NOT apply to $tag; refresh or drop it before building"
+fi
+
+if [[ $build != "$current" ]] && grep -nE "\bb$current\b" "$nix_file" README.md 2>/dev/null; then
+  warn "the lines above still mention b$current; update the prose by hand"
+fi
