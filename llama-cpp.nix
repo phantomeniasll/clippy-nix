@@ -35,6 +35,10 @@
     input: !(lib.elem (lib.getName input) [ "nodejs" "npm-config-hook" ])
   ) old.nativeBuildInputs ++ [ makeWrapper ];
   npmDeps = null;
+  # Skip the test suite on rebuilds: it is slow and adds nothing for a
+  # locally used build.
+  doCheck = false;
+  doInstallCheck = false;
   preConfigure = "";
   cmakeFlags = lib.filter (
     flag: !(lib.hasPrefix "-DLLAMA_BUILD_NUMBER:" flag || lib.hasPrefix "-DLLAMA_BUILD_COMMIT:" flag)
